@@ -60,6 +60,15 @@
             >
               {{ action }}
             </button>
+            <button
+              v-if="meta.key === 'catalog'"
+              class="link"
+              type="button"
+              :data-testid="`revision-open-${row.id}`"
+              @click="openRevision(row)"
+            >
+              登记修订
+            </button>
           </td>
         </tr>
         <tr v-if="!rows.length">
@@ -86,6 +95,43 @@
       </form>
     </div>
 
+    <div v-if="revisionTarget" class="modal-backdrop" data-testid="revision-modal">
+      <form class="modal" @submit.prevent="submitRevision">
+        <h3>登记编目修订 · {{ revisionTarget['古籍编号'] }}</h3>
+        <p class="page-desc">
+          现行分类号 {{ revisionTarget['分类号'] }}。本轮修订进入审核后再由编目审核确认，历史沿革不覆盖现行条目。
+        </p>
+        <label class="create-field">
+          <span>修订后分类号</span>
+          <input v-model="revisionValues['修订后分类号']" data-testid="revision-after-class" required />
+        </label>
+        <label class="create-field">
+          <span>修订后摘要</span>
+          <input v-model="revisionValues['修订后摘要']" data-testid="revision-after-abstract" />
+        </label>
+        <label class="create-field">
+          <span>依据鉴定单</span>
+          <input v-model="revisionValues['依据鉴定单']" data-testid="revision-basis" placeholder="同册鉴定单编号，如 2" required />
+        </label>
+        <label class="create-field">
+          <span>编目员</span>
+          <input v-model="revisionValues['编目员']" data-testid="revision-librarian" />
+        </label>
+        <label class="create-field">
+          <span>请求编号（提交中断后重试请保持原值）</span>
+          <input v-model="revisionValues['请求编号']" data-testid="revision-request-id" />
+        </label>
+        <div class="page-actions">
+          <button class="btn" type="button" @click="revisionTarget = null">取消</button>
+          <button class="btn primary" type="submit" data-testid="revision-submit">登记修订</button>
+        </div>
+      </form>
+    </div>
+
+    <!-- 编目扩展：修订沿革与专家复核审批事项 -->
+    <CatalogRevisionPanel v-if="meta.key === 'catalog'" :book="revisionBook" />
+    <ExpertReviewPanel v-if="meta.key === 'expert'" :book="revisionBook" />
+
     <footer class="page-foot">
       <span>共 {{ total }} 条{{ meta.name }}记录</span>
       <span v-if="errorMessage" class="error-text">{{ errorMessage }}</span>
@@ -101,9 +147,12 @@ import {
   downloadEntries,
   listEntries,
   moduleMeta,
+  registerRevision,
   runAction as applyAction,
 } from '@/api/backend-service'
 import type { EntryRow } from '@/data/types'
+import CatalogRevisionPanel from '@/views/CatalogRevisionPanel.vue'
+import ExpertReviewPanel from '@/views/ExpertReviewPanel.vue'
 
 const props = defineProps<{ moduleKey: string }>()
 const meta = moduleMeta(props.moduleKey)
@@ -112,6 +161,10 @@ const total = ref(0)
 const errorMessage = ref('')
 const filters = ref<Record<string, string>>({})
 const filterFields = meta.fields.slice(0, 3)
+// 编目/专家模块按当前筛选的古籍编号联动显示沿革与复核事项。
+const revisionBook = computed(() => filters.value['古籍编号'] || undefined)
+const revisionTarget = ref<EntryRow | null>(null)
+const revisionValues = ref<Record<string, string>>({})
 const showCreate = ref(false)
 const creating = ref(false)
 const createValues = ref<Record<string, string>>({})
@@ -173,6 +226,31 @@ async function runAction(action: string, row: EntryRow) {
     await reload()
   } catch (error) {
     errorMessage.value = error instanceof Error ? error.message : '操作失败'
+  }
+}
+
+function openRevision(row: EntryRow) {
+  revisionTarget.value = row
+  revisionValues.value = {
+    '修订后分类号': String(row['分类号'] ?? ''),
+    '修订后摘要': String(row['摘要'] ?? ''),
+    '依据鉴定单': '',
+    '编目员': String(row['编目员'] ?? ''),
+    '请求编号': `REQ-${row['古籍编号']}-${Date.now()}`,
+  }
+  errorMessage.value = ''
+}
+
+async function submitRevision() {
+  if (!revisionTarget.value) return
+  errorMessage.value = ''
+  try {
+    const result = await registerRevision(Number(revisionTarget.value.id), revisionValues.value)
+    if (!result.ok) throw new Error(result.message)
+    revisionTarget.value = null
+    await reload()
+  } catch (error) {
+    errorMessage.value = error instanceof Error ? error.message : '修订登记失败'
   }
 }
 

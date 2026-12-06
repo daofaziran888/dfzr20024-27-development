@@ -29,3 +29,12 @@ class EntryPayload(BaseModel):
 class ActionPayload(BaseModel):
     action: str
     remark: str | None = None
+
+
+class DecisionPayload(BaseModel):
+    """编目审核 / 专家确认的统一入参，兼容动作式与表单式提交。"""
+
+    action: str | None = None
+    remark: str | None = None
+    request_id: str | None = None
+    values: dict[str, Any] = Field(default_factory=dict)

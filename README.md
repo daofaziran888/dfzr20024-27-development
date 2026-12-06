@@ -16,9 +16,11 @@
 │   └── vite.config.ts        dev server 配置（open: false）
 ├── backend/                  FastAPI（Python） 后端
 │   ├── app/routers/resource.py  通用查询/导出/登记/动作接口
+│   ├── app/routers/catalog_revision.py  编目修订沿革与专家复核事项接口
 │   ├── app/services/<key>.py    每个模块独立领域逻辑
+│   ├── app/services/catalog_revision.py  编目修订沿革/复核事项领域服务
 │   ├── app/services/base.py     共享服务骨架
-│   └── app/store.py          内存数据仓库与示例数据
+│   └── app/store.py          持久化数据仓库与示例数据
 ├── .gitignore
 └── docker-compose.yml
 ```
@@ -77,3 +79,36 @@ npm run dev
 - 各模块的校验和状态流转位于对应的服务文件中。
 - 列表接口统一返回 `{ items, total, page, size }`，动作接口统一返回 `{ ok, message }`。
 - 状态流转只允许在 `app/services` 里改，路由层不做业务判断。
+
+## 编目修订沿革与专家复核
+
+编目扩展在通用 `catalog` 条目之外，另有两份持久化留档：
+
+| 数据 | 模块 key | 说明 |
+| --- | --- | --- |
+| 编目修订沿革 | `catalog_revision` | 每轮修订一条，留存修改前后分类号、摘要、依据鉴定单 |
+| 编目复核事项 | `catalog_review` | 专家确认新鉴定意见后生成的待复核事项 |
+
+这两份是编目扩展下的辅助记录，不另计业务模块，健康检查与概览仍为 20 个模块。
+
+### 接口
+
+| 方法 | 路径 | 用途 |
+| --- | --- | --- |
+| `POST` | `/api/catalog/{entry_id}/revisions` | 从现有编目条目登记一轮修订，返回沿革回执 |
+| `GET` | `/api/catalog-revisions` | 按古籍编号/状态/修订编号查询沿革 |
+| `GET` | `/api/catalog-revisions/{修订编号}` | 按实际修订编号回查原始回执 |
+| `POST` | `/api/catalog-revisions/{修订编号}/confirm` | 编目审核确认或退回（每轮仅一份结果） |
+| `POST` | `/api/catalog-revisions/{修订编号}/supplement` | 冲突后补充核对版本归属，可更正拟修订号 |
+| `GET` | `/api/catalog-review-items` | 查询复核事项与责任岗位 |
+| `POST` | `/api/expert/{entry_id}/confirm-opinion` | 专家提交新的确认意见并生成复核事项 |
+| `POST` | `/api/expert/{entry_id}/review-items/{复核编号}/confirm` | 确认鉴定审批事项并同步复核责任 |
+
+### 关键约束
+
+- 修订一律先入 `待审核`，只有编目审核确认后才写入现行条目；沿革记录本身不被覆盖。
+- 登记修订必须引用同一册的鉴定单，乙册的鉴定意见不能作为甲册依据。
+- 同一册同一轮只允许一份在办申请、一份确认结果；带 `请求编号` 的重复提交沿用原沿革编号。
+- 专家确认会改变版本归属的鉴定意见时，未办结修订转为 `需补充核对` 并生成具体复核事项；
+  已确认的旧修订不追溯修改，只生成「另行修订」事项由编目员另立新一轮。
+- 回执 `回执.原申请生效` / `回执.需补充核对` 明确重启后原申请的状态。
